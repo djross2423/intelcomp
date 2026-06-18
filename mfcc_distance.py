@@ -1,25 +1,41 @@
 import librosa
 import numpy as np
 import matplotlib.pyplot as plt
+import sys
+import os
+
+# Configuration
+INPUT_FILE = "vocal.wav"
+N_MELS = 128
+FMAX = 20000
+ATTACK_TIME = 0.03  # seconds - attack should be fast
+RELEASE_TIME = 0.30  # seconds - release should be slower
+THRESHOLD = 10  # dB
+
+# Check if input file exists
+if not os.path.exists(INPUT_FILE):
+    print(f"Error: Input file '{INPUT_FILE}' not found.")
+    print("Please provide a valid audio file.")
+    sys.exit(1)
 
 # Load vocal
-y, sr = librosa.load("vocal.wav", sr=None)
+y, sr = librosa.load(INPUT_FILE, sr=None)
 
 # Mel spectrogram
 mel = librosa.feature.melspectrogram(
     y=y,
     sr=sr,
-    n_mels=128,
-    fmax=20000
+    n_mels=N_MELS,
+    fmax=FMAX
 )
 
 mel_db = librosa.power_to_db(mel)
 
 # Mel frequencies
 mel_freqs = librosa.mel_frequencies(
-    n_mels=128,
+    n_mels=N_MELS,
     fmin=0,
-    fmax=20000
+    fmax=FMAX
 )
 
 # Frequency regions
@@ -34,7 +50,6 @@ bands = {
 results = {}
 
 for name, (f_low, f_high) in bands.items():
-
     idx = np.where(
         (mel_freqs >= f_low) &
         (mel_freqs < f_high)
@@ -48,10 +63,9 @@ for name, (f_low, f_high) in bands.items():
 reference = {}
 
 for name in results:
-
     reference[name] = np.mean(results[name])
 
-    print("\nREFERENCE VOCAL PROFILE\n")
+print("\nREFERENCE VOCAL PROFILE\n")
 
 for name in reference:
     print(
@@ -72,26 +86,29 @@ avg_presence = np.mean(presence)
 
 presence_dev = presence - avg_presence
 
-threshold = 10
-
 gain_reduction = np.maximum(
     0,
-    presence_dev - threshold
+    presence_dev - THRESHOLD
 )
 
 smoothed = np.zeros_like(gain_reduction)
 
-attack = 0.30
-release = 0.03
+# Convert time constants to coefficients based on sample rate
+# Using frame-based smoothing
+attack_coeff = ATTACK_TIME * sr / mel_db.shape[1]
+release_coeff = RELEASE_TIME * sr / mel_db.shape[1]
+
+# Ensure coefficients are in valid range (0, 1]
+attack_coeff = min(1.0, max(0.01, attack_coeff))
+release_coeff = min(1.0, max(0.01, release_coeff))
 
 for i in range(1, len(gain_reduction)):
-
     target = gain_reduction[i]
 
     if target > smoothed[i-1]:
-        coeff = attack
+        coeff = attack_coeff
     else:
-        coeff = release
+        coeff = release_coeff
 
     smoothed[i] = (
         smoothed[i-1]
@@ -116,7 +133,7 @@ plt.plot(
 )
 
 plt.axhline(
-    threshold,
+    THRESHOLD,
     linestyle='--',
     label='Threshold'
 )
@@ -124,7 +141,7 @@ plt.axhline(
 plt.title("Smoothed Compressor Detector")
 
 plt.xlabel("Time (s)")
-plt.ylabel("dB")
+plt.ylabel("Gain Reduction (dB)")
 
 plt.legend()
 plt.grid(True)
